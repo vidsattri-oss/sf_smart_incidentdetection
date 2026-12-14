@@ -6,6 +6,8 @@ Real-time **Salesforce Case** streaming, AI triage with **Microsoft Foundry (`gp
 
 ![VidSatAI Incident Control Room Demo](./assets/demo.gif)
 
+*(1m 53s walkthrough of live Salesforce Case ingestion, `gpt-6-luna` triage, Control Room impact graph, and Slack alert dispatch.)*
+
 ---
 
 ## Key Capabilities
