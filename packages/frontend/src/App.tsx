@@ -6,6 +6,7 @@ import type {
 } from '@rayfin-app/shared';
 import { ActionDispatchTab } from './components/ActionDispatchTab';
 import { ControlRoomTab } from './components/ControlRoomTab';
+import { HomeFlowPage } from './components/HomeFlowPage';
 import { SecretsConfigModal } from './components/SecretsConfigModal';
 import { useAuth } from './hooks/auth.context';
 import {
@@ -16,7 +17,7 @@ import {
 } from './lib/incident-data';
 import { getRayfinClient } from './lib/rayfin-client';
 
-type ActiveTab = 'control-room' | 'action-dispatch';
+type ActiveTab = 'home' | 'control-room' | 'action-dispatch';
 
 export function App() {
   const { session } = useAuth();
@@ -25,7 +26,7 @@ export function App() {
     (session as { user?: { sub?: string } } | null)?.user?.sub ??
     'local-operator';
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('control-room');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [cases, setCases] = useState<CaseIncidentRecord[]>([]);
   const [notifications, setNotifications] = useState<SlackNotificationRecord[]>(
     []
@@ -49,6 +50,12 @@ export function App() {
   const unnotifiedCount = useMemo(
     () => clusters.filter((c) => !c.allNotified).length,
     [clusters]
+  );
+  const criticalOrHighCount = useMemo(
+    () =>
+      cases.filter((c) => c.severity === 'Critical' || c.severity === 'High')
+        .length,
+    [cases]
   );
 
   // Load persisted records from Rayfin Data API on mount
@@ -555,6 +562,17 @@ export function App() {
         <div className="mx-auto flex max-w-7xl gap-2 px-5">
           <button
             type="button"
+            onClick={() => setActiveTab('home')}
+            className={`border-b-2 px-4 py-2.5 text-xs font-semibold transition ${
+              activeTab === 'home'
+                ? 'border-[#d1ed8b] text-[#d1ed8b]'
+                : 'border-transparent text-[#b8c9bf] hover:text-[#f4f3ec]'
+            }`}
+          >
+            Home · Live Flow
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('control-room')}
             className={`border-b-2 px-4 py-2.5 text-xs font-semibold transition ${
               activeTab === 'control-room'
@@ -606,7 +624,17 @@ export function App() {
           </div>
         )}
 
-        {activeTab === 'control-room' ? (
+        {activeTab === 'home' ? (
+          <HomeFlowPage
+            caseCount={cases.length}
+            criticalOrHighCount={criticalOrHighCount}
+            clusterCount={clusters.length}
+            notificationCount={notifications.length}
+            isStreaming={isStreaming}
+            onEnterDashboard={() => setActiveTab('control-room')}
+            onEnterActions={() => setActiveTab('action-dispatch')}
+          />
+        ) : activeTab === 'control-room' ? (
           <ControlRoomTab
             cases={cases}
             clusters={clusters}
