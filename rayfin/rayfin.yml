@@ -1,0 +1,50 @@
+id: fabricapp
+name: FabricApp
+version: 1.0.0
+services:
+  functions:
+    enabled: true
+    path: packages/functions
+    buildCommand: npm run build
+    auth:
+      type: application
+  auth:
+    enabled: true
+    fabric:
+      enabled: true
+      externalEntraExchange: true
+    password:
+      enabled: false
+    allowedRedirectUris:
+      - http://localhost:5173
+      - http://localhost:5174
+      - http://127.0.0.1:5174
+      - http://127.0.0.1:5173
+      - https://nice-cape-766578d2e6-canadaeast.webapp.fabricapps.net
+  data:
+    enabled: true
+    path: packages/data
+    buildCommand: npm run build
+    dialect: mssql
+  staticHosting:
+    enabled: true
+    path: packages/frontend
+    folder: dist
+    buildCommand: npm run build:fabric
+    indexDocument: index.html
+    assetAccess: protected
+    embedded:
+      only: false
+  storage:
+    enabled: false
+secrets:
+  - name: FOUNDRY_ENDPOINT
+    description: Microsoft Foundry chat completions endpoint URL for gpt-6 luna.
+  - name: FOUNDRY_API_KEY
+    description: Microsoft Foundry API key for gpt-6 luna model inference.
+  - name: SLACK_WEBHOOK_URL
+    description: Slack incoming webhook URL for incident cluster notifications.
+  - name: SALESFORCE_INSTANCE_URL
+    description: Salesforce My Domain instance URL for streaming or polling Cases.
+  - name: SALESFORCE_ACCESS_TOKEN
+    description: Salesforce OAuth access token for querying the Cases REST API.

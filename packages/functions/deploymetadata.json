@@ -1,0 +1,183 @@
+{
+  "runtime": "TypeScript",
+  "functionsMetadata": [
+    {
+      "name": "analyzeSalesforceCase",
+      "scriptFile": "src/function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "analyzeSalesforceCase"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<{\n    ok: boolean;\n    source: 'foundry-gpt-6-luna' | 'unconfigured';\n    sentiment: 'Urgent' | 'Frustrated' | 'Negative' | 'Neutral' | 'Positive';\n    sentimentScore: number;\n    severity: 'Critical' | 'High' | 'Medium' | 'Low';\n    impactedSystems: string[];\n    clusterKey: string;\n    aiSummary: string;\n    error?: string;\n  }>",
+        "fabricFunctionParameters": [
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "caseNumber",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "subject",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "description",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "accountName",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "origin",
+            "dataType": "string",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'analyzeSalesforceCase',\n  async (\n    ctx: RayfinContext,\n    caseNumber: string,\n    subject: string,\n    description: string,\n    accountName: string,\n    origin: string\n  ): Promise<{\n    ok: boolean;\n    source: 'foundry-gpt-6-luna' | 'unconfigured';\n    sentiment: 'Urgent' | 'Frustrated' | 'Negative' | 'Neutral' | 'Positive';\n    sentimentScore: number;\n    severity: 'Critical' | 'High' | 'Medium' | 'Low';\n    impactedSystems: string[];\n    clusterKey: string;\n    aiSummary: string;\n    error?: string;\n  }> => {\n    const endpoint = readSecret(ctx, 'FOUNDRY_ENDPOINT');\n    const apiKey = readSecret(ctx, 'FOUNDRY_API_KEY');\n\n    if (!endpoint || !apiKey) {\n      return {\n        ok: false,\n        source: 'unconfigured',\n        sentiment: 'Neutral',\n        sentimentScore: 0,\n        severity: 'Medium',\n        impactedSystems: ['Unclassified'],\n        clusterKey: 'Unconfigured-Foundry-Triage',\n        aiSummary:\n          'Microsoft Foundry secrets (FOUNDRY_ENDPOINT, FOUNDRY_API_KEY) are not configured yet.',\n        error: 'SECRET_NOT_CONFIGURED: Configure FOUNDRY_ENDPOINT and FOUNDRY_API_KEY via npx rayfin secret set.',\n      };\n    }\n\n    const systemPrompt = [\n      'You are an Incident Control Room AI triage analyst (Microsoft Foundry gpt-6 luna).',\n      'Analyze the Salesforce support case and return ONLY valid JSON with keys:',\n      '- sentiment: one of \"Urgent\", \"Frustrated\", \"Negative\", \"Neutral\", \"Positive\"',\n      '- sentimentScore: number between -1.0 (most negative) and 1.0 (most positive)',\n      '- severity: one of \"Critical\", \"High\", \"Medium\", \"Low\"',\n      '- impactedSystems: array of 1-4 concise system/service names (e.g. [\"Auth SSO\", \"OneLake Sync\", \"Billing API\", \"Slack Gateway\", \"CRM Core\"])',\n      '- clusterKey: concise kebab-case cluster identifier (e.g. \"auth-sso-outage\", \"billing-api-latency\")',\n      '- aiSummary: 1-2 sentence executive incident summary for the control room.',\n    ].join('\\n');\n\n    try {\n      const normalizedBase = endpoint.replace(/\\/+$/, '');\n      const usesChatCompletions = normalizedBase.endsWith('/chat/completions');\n      const targetUrl = usesChatCompletions || normalizedBase.endsWith('/responses')\n        ? normalizedBase\n        : `${normalizedBase}/responses`;\n\n      const userCaseJson = JSON.stringify({\n        caseNumber,\n        accountName,\n        origin,\n        subject,\n        description,\n      });\n\n      const requestBody = usesChatCompletions\n        ? {\n            model: 'gpt-6-luna',\n            temperature: 0.1,\n            messages: [\n              { role: 'system', content: systemPrompt },\n              { role: 'user', content: userCaseJson },\n            ],\n          }\n        : {\n            model: 'gpt-6-luna',\n            input: `${systemPrompt}\\n\\nCase JSON:\\n${userCaseJson}`,\n          };\n\n      let response: Response | undefined;\n      for (let attempt = 0; attempt < 5; attempt += 1) {\n        response = await fetch(targetUrl, {\n          method: 'POST',\n          headers: {\n            'Content-Type': 'application/json',\n            'api-key': apiKey,\n            Authorization: `Bearer ${apiKey}`,\n          },\n          body: JSON.stringify(requestBody),\n        });\n\n        if (\n          response.status !== 429 &&\n          response.status !== 503 &&\n          response.status !== 504\n        ) {\n          break;\n        }\n\n        const retryAfterHeader = response.headers.get('retry-after');\n        const retryAfterSec = retryAfterHeader ? Number(retryAfterHeader) : NaN;\n        const delayMs = Number.isFinite(retryAfterSec)\n          ? Math.max(retryAfterSec * 1000, 1000)\n          : Math.min(1500 * Math.pow(2, attempt) + Math.floor(Math.random() * 500), 20000);\n        await new Promise((resolve) => setTimeout(resolve, delayMs));\n      }\n\n      if (!response) {\n        return {\n          ok: false,\n          source: 'foundry-gpt-6-luna',\n          sentiment: 'Neutral',\n          sentimentScore: 0,\n          severity: 'Medium',\n          impactedSystems: ['Unclassified'],\n          clusterKey: 'foundry-error',\n          aiSummary: 'Foundry model call failed.',\n          error: 'No response from Foundry endpoint.',\n        };\n      }\n\n      if (!response.ok) {\n        const text = await response.text();\n        return {\n          ok: false,\n          source: 'foundry-gpt-6-luna',\n          sentiment: 'Neutral',\n          sentimentScore: 0,\n          severity: 'Medium',\n          impactedSystems: ['Unclassified'],\n          clusterKey: 'foundry-error',\n          aiSummary: 'Foundry model call failed.',\n          error: `Foundry HTTP ${response.status}: ${text.slice(0, 240)}`,\n        };\n      }\n\n      const payload = (await response.json()) as {\n        output_text?: string;\n        output?: Array<{\n          type?: string;\n          content?: Array<{ type?: string; text?: string }>;\n        }>;\n        choices?: Array<{ message?: { content?: string } }>;\n      };\n      const outputTextFromArray = payload.output\n        ?.flatMap((item) => item.content ?? [])\n        .find((c) => typeof c.text === 'string' && c.text.trim().length > 0)\n        ?.text;\n      const rawContent = (\n        payload.output_text ??\n        outputTextFromArray ??\n        payload.choices?.[0]?.message?.content ??\n        '{}'\n      )\n        .replace(/^```(?:json)?\\s*/i, '')\n        .replace(/```\\s*$/i, '')\n        .trim();\n      const parsed = JSON.parse(rawContent) as Record<string, unknown>;\n\n      const systems = Array.isArray(parsed.impactedSystems)\n        ? parsed.impactedSystems.map((s) => String(s)).filter(Boolean).slice(0, 4)\n        : ['Core Platform'];\n\n      const rawScore = Number(parsed.sentimentScore);\n      const sentimentScore = Number.isFinite(rawScore)\n        ? Math.max(-1, Math.min(1, rawScore))\n        : -0.4;\n\n      return {\n        ok: true,\n        source: 'foundry-gpt-6-luna',\n        sentiment: normalizeSentiment(parsed.sentiment),\n        sentimentScore,\n        severity: normalizeSeverity(parsed.severity),\n        impactedSystems: systems.length > 0 ? systems : ['Core Platform'],\n        clusterKey: String(parsed.clusterKey ?? 'general-incident').slice(0, 120),\n        aiSummary: String(parsed.aiSummary ?? subject).slice(0, 1000),\n      };\n    } catch (err) {\n      return {\n        ok: false,\n        source: 'foundry-gpt-6-luna',\n        sentiment: 'Neutral',\n        sentimentScore: 0,\n        severity: 'Medium',\n        impactedSystems: ['Unclassified'],\n        clusterKey: 'foundry-error',\n        aiSummary: 'Foundry enrichment failed.',\n        error: err instanceof Error ? err.message : 'Unknown Foundry error',\n      };\n    }\n  },\n  []\n)",
+      "capabilities": []
+    },
+    {
+      "name": "fetchSalesforceCases",
+      "scriptFile": "src/function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "fetchSalesforceCases"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<{\n    ok: boolean;\n    cases: Array<{\n      caseNumber: string;\n      subject: string;\n      description: string;\n      accountName: string;\n      origin: string;\n      status: string;\n      createdAt: string;\n    }>;\n    error?: string;\n  }>",
+        "fabricFunctionParameters": [
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "sinceIso",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "limit",
+            "dataType": "number",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'fetchSalesforceCases',\n  async (\n    ctx: RayfinContext,\n    sinceIso: string,\n    limit: number\n  ): Promise<{\n    ok: boolean;\n    cases: Array<{\n      caseNumber: string;\n      subject: string;\n      description: string;\n      accountName: string;\n      origin: string;\n      status: string;\n      createdAt: string;\n    }>;\n    error?: string;\n  }> => {\n    const instanceUrl = readSecret(ctx, 'SALESFORCE_INSTANCE_URL');\n    const accessToken = readSecret(ctx, 'SALESFORCE_ACCESS_TOKEN');\n\n    if (!instanceUrl || !accessToken) {\n      return {\n        ok: false,\n        cases: [],\n        error:\n          'SECRET_NOT_CONFIGURED: Configure SALESFORCE_INSTANCE_URL and SALESFORCE_ACCESS_TOKEN via npx rayfin secret set.',\n      };\n    }\n\n    const boundedLimit = Math.min(Math.max(limit || 200, 1), 2000);\n    const conditions = ['IsClosed = false'];\n    if (sinceIso) {\n      conditions.push(`CreatedDate >= ${sinceIso.replace(/[^0-9TZ:.\\-+]/g, '')}`);\n    }\n    const whereClause = `WHERE ${conditions.join(' AND ')}`;\n    const soql = `SELECT CaseNumber, Subject, Description, Account.Name, Origin, Status, CreatedDate FROM Case ${whereClause} ORDER BY CreatedDate DESC LIMIT ${boundedLimit}`;\n    const url = `${instanceUrl.replace(/\\/$/, '')}/services/data/v61.0/query?q=${encodeURIComponent(soql)}`;\n\n    try {\n      const response = await fetch(url, {\n        headers: {\n          Authorization: `Bearer ${accessToken}`,\n          Accept: 'application/json',\n        },\n      });\n\n      if (!response.ok) {\n        const text = await response.text();\n        return {\n          ok: false,\n          cases: [],\n          error: `Salesforce HTTP ${response.status}: ${text.slice(0, 240)}`,\n        };\n      }\n\n      const data = (await response.json()) as {\n        records?: Array<{\n          CaseNumber?: string;\n          Subject?: string;\n          Description?: string;\n          Account?: { Name?: string } | null;\n          Origin?: string;\n          Status?: string;\n          CreatedDate?: string;\n        }>;\n      };\n\n      const cases: SalesforceRawCase[] = (data.records ?? []).map((rec) => ({\n        caseNumber: rec.CaseNumber ?? 'UNKNOWN',\n        subject: rec.Subject ?? 'Untitled Salesforce Case',\n        description: rec.Description ?? '',\n        accountName: rec.Account?.Name ?? 'Enterprise Account',\n        origin: rec.Origin ?? 'Web',\n        status: rec.Status ?? 'New',\n        createdAt: rec.CreatedDate ?? new Date().toISOString(),\n      }));\n\n      return { ok: true, cases };\n    } catch (err) {\n      return {\n        ok: false,\n        cases: [],\n        error: err instanceof Error ? err.message : 'Salesforce fetch failed',\n      };\n    }\n  },\n  []\n)",
+      "capabilities": []
+    },
+    {
+      "name": "sendSlackClusterAlert",
+      "scriptFile": "src/function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "sendSlackClusterAlert"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<{\n    ok: boolean;\n    deliveryStatus: 'Sent' | 'Failed';\n    timestamp: string;\n    error?: string;\n  }>",
+        "fabricFunctionParameters": [
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "clusterKey",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "severity",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "channel",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "impactedSystems",
+            "dataType": "string[]",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "caseCount",
+            "dataType": "number",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "summary",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "customNote",
+            "dataType": "string",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'sendSlackClusterAlert',\n  async (\n    ctx: RayfinContext,\n    clusterKey: string,\n    severity: string,\n    channel: string,\n    impactedSystems: string[],\n    caseCount: number,\n    summary: string,\n    customNote: string\n  ): Promise<{\n    ok: boolean;\n    deliveryStatus: 'Sent' | 'Failed';\n    timestamp: string;\n    error?: string;\n  }> => {\n    const level = normalizeSeverity(severity);\n    const webhookUrl = readSecret(ctx, 'SLACK_WEBHOOK_URL');\n    const timestamp = new Date().toISOString();\n\n    if (!webhookUrl) {\n      return {\n        ok: false,\n        deliveryStatus: 'Failed',\n        timestamp,\n        error:\n          'SECRET_NOT_CONFIGURED: Configure SLACK_WEBHOOK_URL via npx rayfin secret set.',\n      };\n    }\n\n    const severityEmoji: Record<SeverityLevel, string> = {\n      Critical: ':rotating_light:',\n      High: ':warning:',\n      Medium: ':large_yellow_circle:',\n      Low: ':information_source:',\n    };\n\n    const blocks = [\n      {\n        type: 'header',\n        text: {\n          type: 'plain_text',\n          text: `${severityEmoji[level]} [${level.toUpperCase()}] Cluster Alert: ${clusterKey}`,\n        },\n      },\n      {\n        type: 'section',\n        fields: [\n          { type: 'mrkdwn', text: `*Channel:*\\n${channel}` },\n          { type: 'mrkdwn', text: `*Affected Cases:*\\n${caseCount}` },\n          {\n            type: 'mrkdwn',\n            text: `*Impacted Systems:*\\n${impactedSystems.join(', ') || 'N/A'}`,\n          },\n          { type: 'mrkdwn', text: `*Dispatched:*\\n${timestamp}` },\n        ],\n      },\n      {\n        type: 'section',\n        text: {\n          type: 'mrkdwn',\n          text: `*AI Incident Summary (Foundry gpt-6 luna):*\\n${summary}${\n            customNote ? `\\n\\n*Responder Note:*\\n${customNote}` : ''\n          }`,\n        },\n      },\n    ];\n\n    try {\n      const response = await fetch(webhookUrl, {\n        method: 'POST',\n        headers: { 'Content-Type': 'application/json' },\n        body: JSON.stringify({\n          channel,\n          text: `[${level}] ${clusterKey} (${caseCount} cases): ${summary}`,\n          blocks,\n        }),\n      });\n\n      if (!response.ok) {\n        const text = await response.text();\n        return {\n          ok: false,\n          deliveryStatus: 'Failed',\n          timestamp,\n          error: `Slack HTTP ${response.status}: ${text.slice(0, 200)}`,\n        };\n      }\n\n      return {\n        ok: true,\n        deliveryStatus: 'Sent',\n        timestamp,\n      };\n    } catch (err) {\n      return {\n        ok: false,\n        deliveryStatus: 'Failed',\n        timestamp,\n        error: err instanceof Error ? err.message : 'Slack dispatch failed',\n      };\n    }\n  },\n  []\n)",
+      "capabilities": []
+    }
+  ],
+  "packageVersions": {
+    "@microsoft/fabric-user-data-functions": "2.1.0"
+  },
+  "workerCapabilities": [
+    "secrets-endpoint"
+  ]
+}
