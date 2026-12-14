@@ -2,6 +2,10 @@
 
 Real-time **Salesforce Case** streaming, AI triage with **Microsoft Foundry (`gpt-6-luna`)**, live **Control Room & System Impact Graph**, and severity-based **Slack** cluster notifications — built on **Microsoft Fabric** using **Microsoft Rayfin**.
 
+## Live Incident Flow
+
+![Live Incident Intelligence River Flow](./assets/river-flow.gif)
+
 ## Live Demo
 
 ![VidSatAI Incident Control Room Demo](./assets/demo.gif)
